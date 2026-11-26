@@ -496,6 +496,50 @@ WebViewCompat.addDocumentStartJavaScript(
     setOf("https://*.tribalwars2.com")
 )
 
+val warCommanderPlanScript =
+    assets.open("war-commander-plan.js")
+        .bufferedReader()
+        .use { it.readText() }
+
+WebViewCompat.addDocumentStartJavaScript(
+    webView,
+    warCommanderPlanScript,
+    setOf("https://*.tribalwars2.com")
+)
+
+val warCommanderPlanUIScript =
+    assets.open("war-commander-planner-ui.js")
+        .bufferedReader()
+        .use { it.readText() }
+
+WebViewCompat.addDocumentStartJavaScript(
+    webView,
+    warCommanderPlanUIScript,
+    setOf("https://*.tribalwars2.com")
+)
+
+val spyCommanderScript =
+    assets.open("spy-commander.js")
+        .bufferedReader()
+        .use { it.readText() }
+
+WebViewCompat.addDocumentStartJavaScript(
+    webView,
+    spyCommanderScript,
+    setOf("https://*.tribalwars2.com")
+)
+
+val spyCommanderUIScript =
+    assets.open("spy-commander-ui.js")
+        .bufferedReader()
+        .use { it.readText() }
+
+WebViewCompat.addDocumentStartJavaScript(
+    webView,
+    spyCommanderUIScript,
+    setOf("https://*.tribalwars2.com")
+)
+
 }
 
 
