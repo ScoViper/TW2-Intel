@@ -1,15 +1,19 @@
-/* TW2 Spy Commander v1.0
+/* TW2 Spy Commander v1.1
  * ========================================================================
- * Continuous spying system. Select a target player; the commander recruits
- * spies and sends them to spy that player's villages. As soon as spies
- * return, they are sent again. Planning/execution only uses learned game
- * request templates — no invented commands, no unsupported mechanics.
+ * Continuous spying system. Select a target player; the commander learns
+ * Scouting/sendCommand templates from observed socket traffic, tracks spy
+ * counts per village, and continuously sends spy missions to that player's
+ * villages as soon as spies return. Planning/execution only uses learned
+ * game commands — no invented commands, no unsupported mechanics.
+ *
+ * Waits for TW2 Intel (window.tw2Intel) to be ready before hooking in,
+ * so it works regardless of document-start script execution order.
  * ======================================================================== */
 
 (() => {
   'use strict';
 
-  if (window.tw2SpyCommander?.version === '1.0')
+  if (window.tw2SpyCommander?.version === '1.1')
     return;
 
   /* ── Constants ──────────────────────────────────────────────────── */
@@ -22,31 +26,26 @@
     targetPlayerId: null,
     targetPlayerName: '',
     spyCountPerMission: 1,
-    spyTypes: ['buildings', 'units'], // alternate between building and unit scouting
-    minSpiesToKeep: 5, // don't send if a village would drop below this
-    cycleDelayMs: 3000, // delay between sending missions
-    autoRecruit: true, // try to keep spies recruited
+    spyTypes: ['buildings', 'units'],
+    minSpiesToKeep: 5,
+    cycleDelayMs: 3000,
+    autoRecruit: true,
   };
 
   /* ── State ──────────────────────────────────────────────────────── */
 
   const state = {
-    version: '1.0',
+    version: '1.1',
     settings: { ...DEFAULT_SETTINGS },
-    // Learned scouting request templates from observed socket traffic
-    templates: [], // [{ startVillage, targetVillage, spys, type, tokenEmit, userAgent, rawData }]
-    // Available spies per village id -> count
-    spyCounts: new Map(), // villageId -> number
-    // Villages belonging to the selected target player
-    targetVillages: [], // [{ id, name, x, y }]
-    // Active missions: villageId -> { sentAt, spys, type, targetVillageId }
+    templates: [],
+    spyCounts: new Map(),
+    targetVillages: [],
     activeMissions: new Map(),
-    // Mission history
-    missionHistory: [], // last 50
-    // Last known player villages from incoming attacks
-    observedEnemyVillages: new Map(), // playerId -> [{ id, name, x, y }]
-    lastStatus: 'Idle',
+    missionHistory: [],
+    observedEnemyVillages: new Map(),
+    lastStatus: 'Waiting for TW2 Intel...',
     busy: false,
+    ready: false,
   };
 
   /* ── Helpers ────────────────────────────────────────────────────── */
@@ -65,6 +64,7 @@
   }
 
   function saveState() {
+    if (!state.ready) return;
     const payload = {
       settings: state.settings,
       templates: state.templates,
@@ -99,6 +99,30 @@
       .replace(/"/g, '&quot;');
   }
 
+  /* ── Wait for TW2 Intel ─────────────────────────────────────────── */
+
+  let intelResolve = null;
+  const intelReady = new Promise(resolve => { intelResolve = resolve; });
+
+  function waitForIntel() {
+    let attempts = 0;
+    function check() {
+      attempts++;
+      const tw2Intel = window.tw2Intel;
+      if (tw2Intel && typeof tw2Intel.send === 'function') {
+        intelResolve(tw2Intel);
+        return true;
+      }
+      if (attempts < 200) {
+        setTimeout(check, 100);
+      } else {
+        state.lastStatus = 'TW2 Intel not available — spy functions disabled';
+        intelResolve(null);
+      }
+    }
+    check();
+  }
+
   /* ── Learn scouting templates from socket traffic ───────────────── */
 
   function learnScoutingTemplate(msg) {
@@ -118,7 +142,6 @@
 
     const scoutType = data.type || data.scout_type || 'units';
 
-    // Check if we already have this exact template
     const exists = state.templates.some(t =>
       t.startVillage === startVillage &&
       t.targetVillage === targetVillage &&
@@ -137,7 +160,6 @@
       learnedAt: Date.now(),
     });
 
-    // Keep only the most recent 200 templates
     if (state.templates.length > 200)
       state.templates = state.templates.slice(-200);
 
@@ -158,7 +180,6 @@
     if (!villageId || !data || typeof data !== 'object') return;
     const vid = String(villageId);
 
-    // Look for spy count fields in observed data
     const spyKeys = ['spys', 'spies', 'spy_count', 'spies_available', 'available_spies'];
     for (const key of spyKeys) {
       if (key in data && Number.isFinite(Number(data[key]))) {
@@ -168,7 +189,6 @@
       }
     }
 
-    // Also check nested structures
     for (const k of Object.keys(data)) {
       const v = data[k];
       if (v && typeof v === 'object' && !Array.isArray(v)) {
@@ -204,9 +224,10 @@
   /* ── Track enemy player villages from incoming attacks ──────────── */
 
   function observeEnemyVillagesFromAttacks() {
-    if (!window.tw2Intel || !window.tw2Intel.incoming) return;
+    const tw2Intel = window.tw2Intel;
+    if (!tw2Intel || !tw2Intel.incoming) return;
 
-    for (const [cmdId, attack] of window.tw2Intel.incoming.entries()) {
+    for (const [cmdId, attack] of tw2Intel.incoming.entries()) {
       if (!attack || attack.command_type !== 'attack') continue;
       const playerId = attack.origin_character_id;
       const villageId = attack.origin_village_id;
@@ -247,8 +268,6 @@
     data.targetVillage = Number(targetVillageId);
     data.spys = state.settings.spyCountPerMission;
     data.type = template.scoutType;
-    if (state.settings.tokenEmit) data.tokenEmit = state.settings.tokenEmit;
-    if (state.settings.userAgent) data.userAgent = state.settings.userAgent;
     return data;
   }
 
@@ -264,17 +283,13 @@
 
     const data = buildScoutData(template, targetVillageId);
 
-    // Use the global send function from tw2-intel.js if available
-    const sendFn = window.tw2Intel && typeof window.tw2Intel.send === 'function'
-      ? window.tw2Intel.send
-      : null;
-
-    if (!sendFn) {
+    const tw2Intel = window.tw2Intel;
+    if (!tw2Intel || typeof tw2Intel.send !== 'function') {
       return { success: false, error: 'TW2 Intel socket not available' };
     }
 
     try {
-      const response = await sendFn(SCOUT_COMMAND_TYPE, data, 15000);
+      const response = await tw2Intel.send(SCOUT_COMMAND_TYPE, data, 15000);
       if (response && response.error) {
         return { success: false, error: String(response.error) };
       }
@@ -310,16 +325,14 @@
   async function spyCycle() {
     if (!state.settings.enabled) return;
     if (state.busy) return;
-    if (!window.tw2Intel || !window.tw2Intel.S) return;
-    const S = window.tw2Intel.S;
-    if (!S.worker || !S.tokenEmit) {
+    const tw2Intel = window.tw2Intel;
+    if (!tw2Intel || !tw2Intel.worker || !tw2Intel.tokenEmit) {
       state.lastStatus = 'Waiting for game connection';
       return;
     }
 
     state.busy = true;
     try {
-      // Refresh observed enemy villages from incoming attacks
       observeEnemyVillagesFromAttacks();
 
       // Check for returning spies (missions complete)
@@ -338,7 +351,6 @@
         if (sourceVillages.some(s => s.id === vid)) continue;
         const spies = getSpyCount(vid);
         if (spies >= state.settings.spyCountPerMission + state.settings.minSpiesToKeep) {
-          // Check if not already on an active mission
           if (!state.activeMissions.has(vid)) {
             sourceVillages.push({ id: vid, spies, template });
           }
@@ -376,7 +388,6 @@
         if (result.success) {
           sent++;
           state.lastStatus = `Sent spy from ${source.id} to ${target.id}`;
-          // Small delay between missions
           await new Promise(r => setTimeout(r, state.settings.cycleDelayMs));
         } else {
           state.lastStatus = `Failed: ${result.error}`;
@@ -395,16 +406,12 @@
   }
 
   function checkReturningMissions() {
-    // When a mission returns, we observe spy count updates through
-    // village data messages. The active mission is cleared when we
-    // see the spy count replenish or after a reasonable time.
     const now = Date.now();
-    const missionTimeout = 10 * 60 * 1000; // 10 minutes max
+    const missionTimeout = 10 * 60 * 1000;
 
     for (const [vid, mission] of state.activeMissions.entries()) {
       const age = now - mission.sentAt;
       if (age > missionTimeout) {
-        // Mission likely returned; restore spy count
         incrementSpyCount(vid, mission.spys);
         state.missionHistory.push({
           sourceVillageId: vid,
@@ -424,7 +431,7 @@
   /* ── Public API ─────────────────────────────────────────────────── */
 
   window.tw2SpyCommander = {
-    version: '1.0',
+    version: '1.1',
     state,
 
     setTargetPlayer(playerId, playerName) {
@@ -468,7 +475,7 @@
       return state.lastStatus;
     },
 
-    runCycle() {
+    async runCycle() {
       return spyCycle();
     },
 
@@ -481,53 +488,59 @@
     },
   };
 
-  /* ── Auto-learn from socket messages ────────────────────────────── */
+  /* ── Auto-learn from socket messages (once TW2 Intel is ready) ──── */
 
-  // Hook into the learnRequest flow to capture Scouting/sendCommand templates
-  if (typeof learnRequest === 'function') {
-    const originalLearnRequest = learnRequest;
-    learnRequest = function(msg) {
-      originalLearnRequest(msg);
-      learnScoutingTemplate(msg);
+  intelReady.then(tw2Intel => {
+    if (!tw2Intel) return;
 
-      // Also track spy counts from observed data
-      if (msg && msg.data && typeof msg.data === 'object') {
-        updateSpyCountFromData(msg.data.village_id ?? msg.data.villageId, msg.data);
-        if (msg.data && msg.data.village_id !== undefined) {
-          updateSpyCountFromData(msg.data.village_id, msg.data);
+    state.ready = true;
+    state.lastStatus = 'Idle';
+
+    // Hook learnRequest to capture Scouting/sendCommand templates
+    if (typeof learnRequest === 'function') {
+      const originalLearnRequest = learnRequest;
+      learnRequest = function(msg) {
+        originalLearnRequest(msg);
+        learnScoutingTemplate(msg);
+
+        if (msg && msg.data && typeof msg.data === 'object') {
+          updateSpyCountFromData(msg.data.village_id ?? msg.data.villageId, msg.data);
+          if (msg.data && msg.data.village_id !== undefined) {
+            updateSpyCountFromData(msg.data.village_id, msg.data);
+          }
         }
-      }
-    };
-  }
+      };
+    }
 
-  // Also observe responses for spy count updates
-  if (typeof scan === 'function') {
-    const originalScan = scan;
-    scan = function(obj, depth) {
-      if (obj && typeof obj === 'object') {
-        // Look for spy data in responses
-        if (obj.data && typeof obj.data === 'object') {
-          const vid = obj.data.village_id ?? obj.data.villageId;
-          if (vid) updateSpyCountFromData(vid, obj.data);
+    // Also observe responses for spy count updates
+    if (typeof scan === 'function') {
+      const originalScan = scan;
+      scan = function(obj, depth) {
+        if (obj && typeof obj === 'object') {
+          if (obj.data && typeof obj.data === 'object') {
+            const vid = obj.data.village_id ?? obj.data.villageId;
+            if (vid) updateSpyCountFromData(vid, obj.data);
+          }
         }
-      }
-      return originalScan(obj, depth);
-    };
-  }
+        return originalScan(obj, depth);
+      };
+    }
 
-  /* ── Boot ───────────────────────────────────────────────────────── */
+    loadState();
 
-  loadState();
+    // Initial enemy village observation
+    setTimeout(() => {
+      observeEnemyVillagesFromAttacks();
+    }, 1000);
 
-  // Run the spy cycle periodically when enabled
-  setInterval(() => {
-    if (state.settings.enabled) spyCycle();
-  }, 10000);
+    // Run the spy cycle periodically when enabled
+    setInterval(() => {
+      if (state.settings.enabled) spyCycle();
+    }, 10000);
 
-  // Initial enemy village observation after a short delay
-  setTimeout(() => {
-    observeEnemyVillagesFromAttacks();
-  }, 3000);
+    console.log('[TW2 Spy Commander v1.1 loaded] — continuous spying system');
+  });
 
-  console.log('[TW2 Spy Commander v1.0 loaded] — continuous spying system');
+  // Start waiting for TW2 Intel immediately
+  waitForIntel();
 })();

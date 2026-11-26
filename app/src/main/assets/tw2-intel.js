@@ -716,6 +716,8 @@ function send(
     );
 }
 
+S.send = send;
+
 
 function sendRaw(
     type,
@@ -5861,317 +5863,31 @@ console.log(
     'color:#00ff88;font-weight:bold'
 );
 
-// Capture manual spy mission requests
-window.tw2SpyCapture = loadJSON('tw2Intel.spyCapture', []);
-if (!Array.isArray(window.tw2SpyCapture)) window.tw2SpyCapture = [];
+// Capture possible relocation requests without storing session credentials.
+// The game may use a generic command name rather than "relocate".
+if (typeof learnRequest === 'function') {
+    const originalLearnRequest = learnRequest;
+    learnRequest = function(msg) {
+        originalLearnRequest(msg);
 
-const originalLearnRequest = learnRequest;
+        if (!msg || typeof msg.type !== 'string') return;
 
-learnRequest = function(msg) {
-    originalLearnRequest(msg);
-
-    if (!msg || typeof msg.type !== 'string') return;
-
-    if (/spy|scout|espionage/i.test(msg.type)) {
-        const record = {
-            type: msg.type,
-            data: clone(msg.data),
-            time: new Date().toISOString()
-        };
-
-        window.tw2SpyCapture.push(record);
-        window.tw2SpyCapture = window.tw2SpyCapture.slice(-30);
-        localStorage.setItem(
-            'tw2Intel.spyCapture',
-            JSON.stringify(window.tw2SpyCapture)
-        );
-
-        console.log('[TW2 Spy Capture]', record);
-    }
-    // Capture possible relocation requests without storing session credentials.
-    // The game may use a generic command name rather than "relocate".
-    if (msg.type === 'Commands/sendCustomArmy' && msg.data?.type === 'relocate') {
-        const d = clone(msg.data);
-        function redact(v) {
-            if (!v || typeof v !== 'object') return;
-            for (const k of Object.keys(v)) {
-                if (/token|session|auth|cookie|password|secret|useragent/i.test(k)) delete v[k];
-                else redact(v[k]);
+        if (msg.type === 'Commands/sendCustomArmy' && msg.data?.type === 'relocate') {
+            const d = clone(msg.data);
+            function redact(v) {
+                if (!v || typeof v !== 'object') return;
+                for (const k of Object.keys(v)) {
+                    if (/token|session|auth|cookie|password|secret|useragent/i.test(k)) delete v[k];
+                    else redact(v[k]);
+                }
             }
+            redact(d);
+            const history = loadJSON('tw2Intel.relocationExamples', []);
+            history.push({type:msg.type, data:d, time:new Date().toISOString()});
+            saveJSON('tw2Intel.relocationExamples', history.slice(-12));
         }
-        redact(d);
-        const history = loadJSON('tw2Intel.relocationExamples', []);
-        history.push({type:msg.type, data:d, time:new Date().toISOString()});
-        saveJSON('tw2Intel.relocationExamples', history.slice(-12));
-        // Nuke Builder removed; manual troop relocation remains untouched.
-    }
-};
-   // View saved spy capture on mobile
-window.showTW2SpyCapture = function() {
-    const saved = localStorage.getItem('tw2Intel.spyCapture');
-    const records = saved ? JSON.parse(saved) : [];
-
-    const output = document.createElement('textarea');
-    output.value = JSON.stringify(records, null, 2);
-    output.readOnly = true;
-    output.style.cssText =
-        'position:fixed;top:10%;left:5%;width:90%;height:65%;' +
-        'z-index:2147483647;background:#111;color:#fff;' +
-        'font-size:14px;padding:10px;';
-
-    const close = document.createElement('button');
-    close.textContent = 'CLOSE';
-    close.style.cssText =
-        'position:fixed;top:76%;left:5%;z-index:2147483647;' +
-        'padding:12px;background:#333;color:white;';
-    close.onclick = () => {
-        output.remove();
-        close.remove();
     };
-
-    document.body.append(output, close);
-};
-
-const spyButton = document.createElement('button');
-spyButton.textContent = '🕵️ SPY CAPTURE';
-spyButton.style.cssText =
-    'position:fixed;bottom:108px;left:10px;z-index:2147483646;' +
-    'padding:7px 10px;background:#273b48;color:white;font:12px Arial;';
-spyButton.onclick = window.showTW2SpyCapture;
-if (document.body) {
-    document.body.appendChild(spyButton);
-} else {
-    document.addEventListener('DOMContentLoaded', () => {
-        document.body.appendChild(spyButton);
-    }, { once: true });
 }
-// Capture scouting report response types safely
-const tw2NativeScan = scan;
-
-scan = function(obj, depth) {
-    if (
-        obj &&
-        typeof obj === 'object' &&
-        typeof obj.type === 'string' &&
-        /scout|spy|report/i.test(obj.type)
-    ) {
-        const captures = JSON.parse(
-            localStorage.getItem('tw2Intel.reportTypes') || '[]'
-        );
-
-        if (!captures.includes(obj.type)) {
-            captures.push(obj.type);
-            localStorage.setItem(
-                'tw2Intel.reportTypes',
-                JSON.stringify(captures)
-            );
-            console.log('[TW2 Report Type]', obj.type);
-        }
-    }
-
-    return tw2NativeScan(obj, depth);
-};
-
-
-/* ============================================================
-   ENEMY SCOUT PLANNER — SAFE, OPT-IN
-   Uses only confirmed enemy attack origins. Never guesses
-   available spy counts, ownership, or session credentials.
-   ============================================================ */
-const TW2_SCOUT_KEY = 'tw2Intel.scoutPlanner';
-const tw2ScoutPrefs = loadJSON(TW2_SCOUT_KEY, {
-    enabled:false, maxMissions:7
-});
-const tw2ScoutLive = {
-    sources:new Map(), sent:new Set(), attempted:new Set(), busy:false,
-    last:'Waiting for confirmed source spy availability'
-};
-function tw2ScoutTargets() {
-    const targets = new Map();
-    for (const attack of getAttacks()) {
-        const id = Number(attack.origin_village_id);
-        if (!Number.isSafeInteger(id) || id <= 0) continue;
-        if (!targets.has(id)) targets.set(id, {
-            id, name:displayOrigin(attack), attacker:displayCharacter(attack),
-            x:Number(attack.origin_x), y:Number(attack.origin_y)
-        });
-    }
-    return [...targets.values()];
-}
-function tw2ScoutRequestTemplates() {
-    const records = [...(loadJSON('tw2Intel.spyCapture', []) || []), ...(window.tw2SpyCapture || [])];
-    return records.filter(r => r && r.type === 'Scouting/sendCommand' &&
-        r.data && Number.isSafeInteger(Number(r.data.startVillage)) &&
-        Number.isSafeInteger(Number(r.data.targetVillage)) &&
-        Number(r.data.spys) === 1 &&
-        (r.data.type === 'buildings' || r.data.type === 'units'));
-}
-function tw2ScoutSourceFromLive(obj) {
-    // Only accept an explicit AVAILABLE spy count paired with a village ID.
-    // Generic "spys"/"spies" values can mean total or already sent.
-    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
-    const village = Number(obj.village_id ?? obj.villageId);
-    const available = obj.availableSpies ?? obj.available_spies ??
-        obj.spiesAvailable ?? obj.spies_available;
-    if (!Number.isSafeInteger(village) || village <= 0 ||
-        !Number.isSafeInteger(Number(available)) || Number(available) < 0) return;
-    tw2ScoutLive.sources.set(village, {
-        available:Number(available),
-        x:Number(obj.x), y:Number(obj.y), updated:Date.now()
-    });
-}
-const tw2ScoutOriginalScan = scan;
-scan = function(obj, depth) {
-    tw2ScoutSourceFromLive(obj);
-    return tw2ScoutOriginalScan(obj, depth);
-};
-function tw2ScoutDistance(source, target) {
-    if (![source.x,source.y,target.x,target.y].every(Number.isFinite))
-        return Infinity;
-    return Math.hypot(source.x-target.x, source.y-target.y);
-}
-async function tw2ScoutCycle(diagnosticOnly=false) {
-    if (tw2ScoutLive.busy) return;
-    if (!diagnosticOnly && !tw2ScoutPrefs.enabled) return;
-    if (!S.worker || !S.tokenEmit) {
-        tw2ScoutLive.last = 'Waiting for game connection/session';
-        tw2ScoutRender(); return;
-    }
-    tw2ScoutLive.busy = true;
-    try {
-        const templates = tw2ScoutRequestTemplates();
-        const targets = tw2ScoutTargets();
-        if (diagnosticOnly) {
-            const verified = [...tw2ScoutLive.sources.values()].filter(v => v.available > 0 && Date.now()-v.updated < 30000).length;
-            tw2ScoutLive.last = 'Diagnostic: '+templates.length+' learned spy requests; '+targets.length+
-                ' incoming enemy origins; '+verified+' verified source villages with available spies. No spies sent.';
-            return;
-        }
-        if (!templates.length) {
-            tw2ScoutLive.last = 'Waiting for a learned manual scouting request';
-            return;
-        }
-        const sources = [...tw2ScoutLive.sources.entries()]
-            .filter(([id,s]) => s.available > 0 && Date.now()-s.updated < 30000 &&
-                templates.some(t => Number(t.data.startVillage) === id));
-        if (!sources.length) {
-            tw2ScoutLive.last = 'Paused: no verified available spies at a learned source';
-            return;
-        }
-        let sent = 0;
-        for (const target of targets) {
-            if (sent >= Math.min(7,Math.max(1,Number(tw2ScoutPrefs.maxMissions)||7))) break;
-            if (tw2ScoutLive.sent.has(target.id) || tw2ScoutLive.attempted.has(target.id)) continue;
-            const ranked = sources.filter(([id,s]) => s.available > 0 && id !== target.id)
-                .sort((a,b) => tw2ScoutDistance(a[1],target)-tw2ScoutDistance(b[1],target));
-            if (!ranked.length) break;
-            const [sourceId, source] = ranked[0];
-            const templatesForSource = templates.filter(t => Number(t.data.startVillage) === sourceId);
-            const types = ['buildings','units'];
-            const type = types[sent % 2];
-            const template = templatesForSource.find(t => t.data.type === type);
-            if (!template) {
-                tw2ScoutLive.last = 'Paused: no learned '+type+' scouting request for source '+sourceId;
-                break;
-            }
-            const data = clone(template.data);
-            data.startVillage = sourceId;
-            data.targetVillage = target.id;
-            data.spys = 1;
-            if (S.tokenEmit) data.tokenEmit = S.tokenEmit;
-            if (S.userAgent) data.userAgent = S.userAgent;
-            // An ambiguous timeout can still represent a successful order.
-            // Never retry the same target automatically during this session.
-            tw2ScoutLive.attempted.add(target.id);
-            let response;
-            try {
-                response = await send('Scouting/sendCommand',data,12000);
-            } catch(error) {
-                tw2ScoutLive.last = 'Paused after uncertain scout response: '+String(error.message || error);
-                break;
-            }
-            if (!response || response.error || response.success === false || response.data?.error) {
-                tw2ScoutLive.last = 'Scouting request rejected or unconfirmed; stopped';
-                break;
-            }
-            source.available -= 1;
-            tw2ScoutLive.sent.add(target.id);
-            sent++;
-            tw2ScoutLive.last = 'Sent '+sent+' verified enemy scouting mission(s)';
-        }
-    } catch(e) {
-        tw2ScoutLive.last = 'Paused: '+String(e.message || e);
-    } finally {
-        tw2ScoutLive.busy = false;
-        tw2ScoutRender();
-    }
-}
-function tw2ScoutRender() {
-    if (!document.body) return;
-    let panel = document.getElementById('tw2-scout-planner');
-    if (!panel) {
-        panel = document.createElement('div');
-        panel.id = 'tw2-scout-planner';
-        panel.style.cssText = 'position:fixed;bottom:110px;left:10px;z-index:2147483645;'+
-            'background:#141d25;color:white;border:1px solid #70869a;'+
-            'padding:10px;max-width:310px;max-height:45vh;overflow:auto;'+
-            'font:12px Arial,sans-serif;display:none';
-        document.body.appendChild(panel);
-    }
-    if (panel.style.display === 'none') return;
-    const targets = tw2ScoutTargets();
-    const templates = tw2ScoutRequestTemplates();
-    const freshSources = [...tw2ScoutLive.sources.entries()].filter(([id,v]) =>
-        v.available > 0 && Date.now()-v.updated < 30000 &&
-        templates.some(t => Number(t.data.startVillage) === id));
-    panel.innerHTML = '<b>🕵️ ENEMY SCOUT PLANNER</b> '+
-        '<button id="tw2-scout-close">×</button><p>Confirmed enemy origins: '+targets.length+
-        '</p><p>Automatic dispatch: <b>'+(tw2ScoutPrefs.enabled?'ON':'OFF')+'</b></p>'+
-        '<p>Learned requests: '+templates.length+' | Ready sources: '+freshSources.length+
-        ' | Sent this session: '+tw2ScoutLive.sent.size+'</p>'+ 
-        '<p>'+esc(tw2ScoutLive.last)+'</p>'+
-        '<p>Up to 7 single-spy missions; buildings/units alternate. '+
-        'Only confirmed available spies and learned source requests are used.</p>'+
-        '<button id="tw2-scout-toggle">'+(tw2ScoutPrefs.enabled?'Disable':'Enable')+' auto scout</button> '+
-        '<button id="tw2-scout-check">Check now</button>'+
-        '<p style="opacity:.8">Enemy origins only; no friendly village targeting. '+
-        'Unknown availability blocks dispatch; uncertain responses are not retried automatically.</p>';
-    panel.querySelector('#tw2-scout-close').onclick=()=>panel.style.display='none';
-    panel.querySelector('#tw2-scout-toggle').onclick=()=>{
-        tw2ScoutPrefs.enabled=!tw2ScoutPrefs.enabled;
-        saveJSON(TW2_SCOUT_KEY,tw2ScoutPrefs);
-        tw2ScoutRender();
-        if (tw2ScoutPrefs.enabled) tw2ScoutCycle();
-    };
-    panel.querySelector('#tw2-scout-check').onclick=()=>tw2ScoutCycle(true);
-}
-function tw2ScoutBoot() {
-    if (!document.body) return;
-    if (!document.getElementById('tw2-scout-open')) {
-        const button=document.createElement('button');
-        button.id='tw2-scout-open';
-        button.textContent='🕵️ SCOUT AUTO';
-        button.style.cssText='position:fixed;bottom:108px;left:143px;z-index:2147483646;'+
-            'padding:7px 10px;background:#273b48;color:white;font:12px Arial';
-        button.onclick=()=>{
-            const panel=document.getElementById('tw2-scout-planner');
-            if (panel) panel.style.display='block';
-            else {
-                const holder=document.createElement('div');
-                holder.id='tw2-scout-planner';
-                holder.style.cssText='position:fixed;bottom:110px;left:10px;z-index:2147483645;'+
-                    'background:#141d25;color:white;border:1px solid #70869a;padding:10px;'+
-                    'max-width:310px;max-height:45vh;overflow:auto;font:12px Arial,sans-serif';
-                document.body.appendChild(holder);
-            }
-            tw2ScoutRender();
-        };
-        document.body.appendChild(button);
-    }
-}
-if (document.body) tw2ScoutBoot();
-else document.addEventListener('DOMContentLoaded',tw2ScoutBoot,{once:true});
-setInterval(tw2ScoutCycle,60000);
 
 
 /* ============================================================
@@ -6189,12 +5905,7 @@ const tw2BuildPending = new Map();
 const tw2BuildLevels = new Map();
 const tw2BuildQueued = new Set();
 const tw2BuildAttempted = new Set();
-const tw2BuildBlocked = new Map();
-let tw2BuildLastError = null;
 const tw2BuildState = {enabled:localStorage.getItem('tw2Intel.builderEnabled')==='1', busy:false, last:'Waiting for verified building levels', successful:0};
-// Confirmed from captured manual Building/upgrade requests in this game session.
-// Do not depend on a fresh manual click every login: this minimal shape is known.
-const TW2_BUILD_REQUEST_FIELDS = Object.freeze({location:'menu',premium:false});
 let tw2BuildTemplate = null;
 function tw2BuildRecordLevel(villageId,building,level) {
     const id=Number(villageId), n=Number(level);
@@ -6290,8 +6001,8 @@ function tw2BuildObserveResponse(message) {
     tw2BuildRender();
 }
 function tw2BuildDiagnostics() {
-    return {version:'1.7.8',targetLevels:TW2_BUILD_TARGETS,buildings:TW2_BUILD_TYPES,
-        villageCount:tw2BuildVillages.size,automaticUpgradesEnabled:tw2BuildState.enabled,knownBuildingLevels:tw2BuildLevels.size,queuedUpgrades:tw2BuildQueued.size,workerReady:!!S.worker,sessionReady:!!S.tokenEmit,manualTemplateCaptured:!!tw2BuildTemplate,successfulUpgrades:tw2BuildState.successful,lastStatus:tw2BuildState.last,lastServerError:tw2BuildLastError,blockedBuildings:tw2BuildBlocked.size,
+    return {version:'1.7.6',targetLevels:TW2_BUILD_TARGETS,buildings:TW2_BUILD_TYPES,
+        villageCount:tw2BuildVillages.size,automaticUpgradesEnabled:tw2BuildState.enabled,knownBuildingLevels:tw2BuildLevels.size,queuedUpgrades:tw2BuildQueued.size,successfulUpgrades:tw2BuildState.successful,lastStatus:tw2BuildState.last,
         requests:tw2BuildRequests,responses:tw2BuildResponses,
         responseTypes:[...tw2BuildSeen.keys()]};
 }
@@ -6304,7 +6015,6 @@ function tw2BuildRender() {
       '<p>All owned villages: Timber Camp, Clay Pit, Iron Mine and Warehouse → level 30; Barracks → level 21.</p>'+
       '<p><b>Automatic upgrades: '+(tw2BuildState.enabled?'ON (verified levels only)':'OFF')+'</b></p>'+
       '<p>'+escapeHTML(tw2BuildState.last)+'</p>'+
-      (tw2BuildLastError?'<p><b>Last server error:</b> '+escapeHTML(JSON.stringify(tw2BuildLastError))+'</p>':'')+
       '<button id="tw2-build-toggle">'+(tw2BuildState.enabled?'Disable auto builder':'Enable guarded auto builder')+'</button> '+
       '<button id="tw2-build-run">Check eligible upgrades now</button>'+
       '<p>Owned villages: <b>'+villages.length+'</b> | Captured building requests: <b>'+tw2BuildRequests.length+'</b> | Responses: <b>'+tw2BuildResponses.length+'</b></p>'+
@@ -6349,8 +6059,8 @@ function tw2BuildBoot() {
 // A request timeout is ambiguous: never retry that village/building during this session.
 async function tw2BuildCycle() {
     if (!tw2BuildState.enabled || tw2BuildState.busy) return;
-    if (!S.worker || !S.tokenEmit) {
-        tw2BuildState.last='Paused: waiting for active game worker and session token';
+    if (!S.worker || !S.tokenEmit || !tw2BuildTemplate) {
+        tw2BuildState.last='Paused: waiting for game connection and captured Building/upgrade template';
         tw2BuildRender(); return;
     }
     tw2BuildState.busy=true;
@@ -6361,11 +6071,9 @@ async function tw2BuildCycle() {
             const [idText,building]=key.split(':');
             const id=Number(idText), target=TW2_BUILD_TARGETS[building];
             if (!tw2BuildVillages.has(String(id)) || !target || known.level>=target || tw2BuildQueued.has(key) ||
-                Date.now()-known.at>10*60*1000 || tw2BuildAttempted.has(key) ||
-                (tw2BuildBlocked.get(key)||0)>Date.now()) continue;
-            // Use only the four fields observed in actual manual upgrade requests.
-            // A previously captured template is optional, not required.
-            const data={building,village_id:id,...TW2_BUILD_REQUEST_FIELDS};
+                Date.now()-known.at>10*60*1000 || tw2BuildAttempted.has(key)) continue;
+            const data=structuredClone(tw2BuildTemplate.data);
+            data.village_id=id; data.building=building; data.location='menu'; data.premium=false;
             if (S.tokenEmit) data.tokenEmit=S.tokenEmit;
             if (S.userAgent) data.userAgent=S.userAgent;
             tw2BuildAttempted.add(key);
@@ -6387,27 +6095,7 @@ async function tw2BuildCycle() {
                     tw2BuildQueued.add(key);
                     tw2BuildState.successful++;
                     tw2BuildState.last='Confirmed queued '+building+' level '+job.level+' in village '+id+' (job '+job.id+')';
-                } else if (response?.type==='System/error') {
-                    // A server error does NOT confirm a queued upgrade. Keep the attempted
-                    // key locked for this session so a failed/ambiguous action is never spammed.
-                    const raw=tw2BuildSanitize(response?.data ?? null);
-                    tw2BuildLastError={villageId:id,building,responseType:response.type,details:raw,at:new Date().toISOString()};
-                    const description=JSON.stringify(raw||{}).toLowerCase();
-                    // Only a clearly described, ordinary resource/queue restriction may be
-                    // skipped. Unknown errors are potentially authentication or protocol
-                    // failures and must stop the builder for inspection.
-                    const temporary=/not enough resources|insufficient resources|not enough wood|not enough clay|not enough iron|queue is full|building queue full|construction queue full|not enough storage|insufficient storage/.test(description);
-                    if (temporary) {
-                        tw2BuildBlocked.set(key,Date.now()+10*60*1000);
-                        tw2BuildState.last='Skipped '+building+' in village '+id+' due to server restriction; other villages remain eligible';
-                    } else {
-                        tw2BuildState.last='Paused: server rejected '+building+' in village '+id+'. See Last server error in diagnostics';
-                        tw2BuildState.enabled=false;
-                        localStorage.setItem('tw2Intel.builderEnabled','0');
-                        break;
-                    }
                 } else {
-                    tw2BuildLastError={villageId:id,building,responseType:String(response?.type||'none'),details:tw2BuildSanitize(response?.data??null),at:new Date().toISOString()};
                     // Ambiguous responses must never be retried automatically.
                     tw2BuildState.last='Paused after unverified upgrade response for village '+id+
                         ' ('+String(response?.type||'no response type')+')';
@@ -6416,7 +6104,6 @@ async function tw2BuildCycle() {
                     break;
                 }
             } catch(error) {
-                tw2BuildLastError={kind:'transport',message:String(error.message||error),at:new Date().toISOString()};
                 tw2BuildState.last='Paused after uncertain upgrade result: '+String(error.message||error);
                 tw2BuildState.enabled=false;
                 localStorage.setItem('tw2Intel.builderEnabled','0');

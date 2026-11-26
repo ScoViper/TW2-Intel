@@ -716,6 +716,8 @@ function send(
     );
 }
 
+S.send = send;
+
 
 function sendRaw(
     type,
