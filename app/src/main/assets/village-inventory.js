@@ -15,6 +15,25 @@ function attach(){const w=window.tw2Intel?.worker;if(!w||typeof w.addEventListen
 function summary(){return {version:'0.4',status,villageCount:records.size,lastUpdate,messageTypes:Object.fromEntries(seen),villages:[...records.values()].slice(0,MAX)}}
 function diagnostics(){return {version:'0.4',status,villageCount:records.size,lastUpdate,messageTypes:Object.fromEntries(seen),sampleVillages:[...records.values()].slice(0,5),note:'Troop/provision parsing not yet verified. No game actions sent.'}}
 function render(){if(panel&&panel.style.display!=='none')panel.querySelector('pre').textContent=JSON.stringify(diagnostics(),null,2)}
-function mount(){if(document.getElementById('tw2-inventory-button'))return;const btn=document.createElement('button');btn.id='tw2-inventory-button';btn.textContent='Village Inventory';btn.style.cssText='position:fixed;bottom:180px;right:12px;z-index:2147483646;background:#31513b;color:white;padding:8px;border-radius:8px';panel=document.createElement('section');panel.style.cssText='display:none;position:fixed;inset:8%;overflow:auto;z-index:2147483647;background:#101923;color:white;padding:15px;border:2px solid #7ac';const h=document.createElement('strong');h.textContent='Village Inventory v0.4 — passive snapshot';const p=document.createElement('p');p.textContent='Collects observed village names and IDs. Troops and provisions require verified schemas. This module does not send commands.';const close=document.createElement('button');close.textContent='Close';close.onclick=()=>panel.style.display='none';const copy=document.createElement('button');copy.textContent='Copy diagnostics';copy.onclick=()=>{const s=JSON.stringify(diagnostics(),null,2);if(navigator.clipboard?.writeText)navigator.clipboard.writeText(s).catch(()=>prompt('Copy',s));else prompt('Copy',s)};const pre=document.createElement('pre');pre.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';panel.append(h,p,close,document.createTextNode(' '),copy,pre);btn.onclick=()=>{attach();panel.style.display='block';render()};document.body.append(btn,panel)}
+function makeDraggable(el){
+    let d=false,p=0,ox=0,oy=0;el.style.cursor='move';
+    el.addEventListener('pointerdown',e=>{
+        if(e.button!==0)return;const r=el.getBoundingClientRect();
+        el.style.left=r.left+'px';el.style.top=r.top+'px';el.style.right='auto';
+        d=true;p=e.pointerId;ox=e.clientX-r.left;oy=e.clientY-r.top;
+        try{el.setPointerCapture(p);}catch(_){}e.preventDefault();
+    },true);
+    document.addEventListener('pointermove',e=>{
+        if(!d||e.pointerId!==p)return;const r=el.getBoundingClientRect();
+        let l=Math.max(0,e.clientX-ox),t=Math.max(0,e.clientY-oy);
+        l=Math.min(l,window.innerWidth-r.width);t=Math.min(t,window.innerHeight-r.height);
+        el.style.left=l+'px';el.style.top=t+'px';el.style.right='auto';e.preventDefault();
+    },{capture:true,passive:false});
+    document.addEventListener('pointerup',e=>{
+        if(!d||e.pointerId!==p)return;d=false;p=0;
+        try{el.releasePointerCapture(p);}catch(_){}e.preventDefault();
+    },true);
+}
+function mount(){if(document.getElementById('tw2-inventory-button'))return;const btn=document.createElement('button');btn.id='tw2-inventory-button';btn.textContent='Village Inventory';btn.style.cssText='position:fixed;bottom:270px;right:12px;z-index:2147483646;background:#31513b;color:white;padding:8px;border-radius:8px';makeDraggable(btn);panel=document.createElement('section');panel.style.cssText='display:none;position:fixed;inset:8%;overflow:auto;z-index:2147483647;background:#101923;color:white;padding:15px;border:2px solid #7ac';const h=document.createElement('strong');h.textContent='Village Inventory v0.4 — passive snapshot';const p=document.createElement('p');p.textContent='Collects observed village names and IDs. Troops and provisions require verified schemas. This module does not send commands.';const close=document.createElement('button');close.textContent='Close';close.onclick=()=>panel.style.display='none';const copy=document.createElement('button');copy.textContent='Copy diagnostics';copy.onclick=()=>{const s=JSON.stringify(diagnostics(),null,2);if(navigator.clipboard?.writeText)navigator.clipboard.writeText(s).catch(()=>prompt('Copy',s));else prompt('Copy',s)};const pre=document.createElement('pre');pre.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';panel.append(h,p,close,document.createTextNode(' '),copy,pre);btn.onclick=()=>{attach();panel.style.display='block';render()};document.body.append(btn,panel)}
 window.tw2VillageInventory={summary,diagnostics,version:'0.4'};if(document.body)mount();else document.addEventListener('DOMContentLoaded',mount,{once:true});attach();setInterval(attach,1000);
 })();

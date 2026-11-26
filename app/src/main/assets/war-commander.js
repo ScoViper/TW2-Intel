@@ -12,6 +12,33 @@ const norm=x=>String(x??'').trim().toLowerCase().replace(/\s+/g,' ');
 const number=x=>{const s=String(x??'').trim().replace(/[,\s]/g,'');return /^\d+$/.test(s)?Number(s):null};
 const get=k=>{try{return window.tw2UnifiedCollector?.[k]?.()||{}}catch{return {}}};
 const el=(tag,t)=>{const x=document.createElement(tag);if(t!==undefined)x.textContent=t;return x};
+// Make any opener button draggable so the user can place it anywhere.
+function makeDraggable(el){
+    let dragging=false,pid=0,ox=0,oy=0;
+    el.style.cursor='move';
+    el.addEventListener('pointerdown',e=>{
+        if(e.button!==0)return;
+        const r=el.getBoundingClientRect();
+        el.style.left=r.left+'px';el.style.top=r.top+'px';el.style.right='auto';
+        dragging=true;pid=e.pointerId;ox=e.clientX-r.left;oy=e.clientY-r.top;
+        try{el.setPointerCapture(pid);}catch(_){}
+        e.preventDefault();
+    },true);
+    document.addEventListener('pointermove',e=>{
+        if(!dragging||e.pointerId!==pid)return;
+        const r=el.getBoundingClientRect();
+        let l=Math.max(0,e.clientX-ox);let t=Math.max(0,e.clientY-oy);
+        l=Math.min(l,window.innerWidth-r.width);t=Math.min(t,window.innerHeight-r.height);
+        el.style.left=l+'px';el.style.top=t+'px';el.style.right='auto';
+        e.preventDefault();
+    },{capture:true,passive:false});
+    document.addEventListener('pointerup',e=>{
+        if(!dragging||e.pointerId!==pid)return;
+        dragging=false;pid=0;
+        try{el.releasePointerCapture(pid);}catch(_){}
+        e.preventDefault();
+    },true);
+}
 const owned=()=>{const ids=get('ownedVillages').ids||[],inv=get('inventory');return ids.map(id=>({...inv[id],id:String(id),name:inv[id]?.name||'Village '+id})).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}))};
 const role=v=>state.roles[v.id]||(/^A[.\s-]/i.test(v.name)?'Defence':/^H[.\s-]/i.test(v.name)?'Nuke':'Unassigned');
 const raw=v=>cache[v.id]?.rawUnitColumns||null;
@@ -41,7 +68,7 @@ function showMapping(){body.replaceChildren();body.append(p('Map the columns fro
 body.append(button('Back to villages',()=>render()));const sample=owned().find(v=>raw(v)),length=Math.max(14,...owned().map(v=>raw(v)?.length||0));
 for(let i=0;i<length;i++){const line=el('div');line.style.cssText='padding:7px;border-bottom:1px solid #40536b;display:flex;gap:12px;align-items:center;flex-wrap:wrap';line.append(el('strong',`Column ${i+1}`));const sel=el('select');for(const unit of UNITS){const o=el('option',unit);o.value=unit;sel.append(o)}sel.value=mapping[i]||'Unmapped';sel.onchange=()=>{mapping[i]=sel.value;save()};line.append(sel);line.append(el('span',sample?`Example ${sample.name}: ${raw(sample)[i]??'unknown'}`:'No captured example'));body.append(line)}
 body.append(p('Mapping is provisional until you verify each icon. The game is not modified.'));body.append(button('Save and view village plan',()=>{save();render('Column mapping saved locally.')}))}
-function mount(){document.getElementById('tw2-wc-open')?.remove();document.getElementById('tw2-wc-panel')?.remove();const opener=button('⚔ War Commander',()=>{panel.style.display=panel.style.display==='none'?'block':'none';if(panel.style.display==='block')render()});opener.id='tw2-wc-open';opener.style.cssText='position:fixed;right:12px;bottom:90px;z-index:2147483646;background:#173d64;color:white;padding:12px';panel=el('section');panel.id='tw2-wc-panel';panel.style.cssText='display:none;position:fixed;inset:4% 3%;z-index:2147483647;overflow:auto;background:#101923;color:white;padding:15px;border:2px solid #6da6d8;font:14px Arial';const head=el('div');head.style.cssText='display:flex;justify-content:space-between';head.append(el('h3','War Commander v17 — Troop Column Mapping'));head.append(button('Close',()=>panel.style.display='none'));panel.append(head);body=el('div');panel.append(body);document.body.append(opener,panel)}
+function mount(){document.getElementById('tw2-wc-open')?.remove();document.getElementById('tw2-wc-panel')?.remove();const opener=button('⚔ War Commander',()=>{panel.style.display=panel.style.display==='none'?'block':'none';if(panel.style.display==='block')render()});opener.id='tw2-wc-open';opener.style.cssText='position:fixed;right:12px;bottom:60px;z-index:2147483646;background:#173d64;color:white;padding:12px';makeDraggable(opener);panel=el('section');panel.id='tw2-wc-panel';panel.style.cssText='display:none;position:fixed;inset:4% 3%;z-index:2147483647;overflow:auto;background:#101923;color:white;padding:15px;border:2px solid #6da6d8;font:14px Arial';const head=el('div');head.style.cssText='display:flex;justify-content:space-between';head.append(el('h3','War Commander v17 — Troop Column Mapping'));head.append(button('Close',()=>panel.style.display='none'));panel.append(head);body=el('div');panel.append(body);document.body.append(opener,panel)}
 window.tw2WarCommander={version:'17.0',getPlan:()=>owned().map(v=>({id:v.id,name:v.name,role:role(v),rawUnitColumns:raw(v),mappedTroops:mapped(v)})),readVisibleUnits:scanOverview,getDiagnostics:()=>lastScan,refresh:()=>render()};
 if(document.body)mount();else document.addEventListener('DOMContentLoaded',mount,{once:true});
 })();

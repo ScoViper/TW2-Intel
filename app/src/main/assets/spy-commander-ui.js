@@ -48,6 +48,34 @@
     return b;
   }
 
+  // Make any opener button draggable so the user can place it anywhere.
+  function makeDraggable(el) {
+    let dragging = false, pid = 0, ox = 0, oy = 0;
+    el.style.cursor = 'move';
+    el.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      const r = el.getBoundingClientRect();
+      el.style.left = r.left + 'px'; el.style.top = r.top + 'px'; el.style.right = 'auto';
+      dragging = true; pid = e.pointerId; ox = e.clientX - r.left; oy = e.clientY - r.top;
+      try { el.setPointerCapture(pid); } catch (_) {}
+      e.preventDefault();
+    }, true);
+    document.addEventListener('pointermove', e => {
+      if (!dragging || e.pointerId !== pid) return;
+      const r = el.getBoundingClientRect();
+      let l = Math.max(0, e.clientX - ox); let t = Math.max(0, e.clientY - oy);
+      l = Math.min(l, window.innerWidth - r.width); t = Math.min(t, window.innerHeight - r.height);
+      el.style.left = l + 'px'; el.style.top = t + 'px'; el.style.right = 'auto';
+      e.preventDefault();
+    }, { capture: true, passive: false });
+    document.addEventListener('pointerup', e => {
+      if (!dragging || e.pointerId !== pid) return;
+      dragging = false; pid = 0;
+      try { el.releasePointerCapture(pid); } catch (_) {}
+      e.preventDefault();
+    }, true);
+  }
+
   /* ── Panel lifecycle ────────────────────────────────────────────── */
 
   function ensurePanel() {
@@ -114,8 +142,8 @@
   function ensureOpener() {
     let b = document.getElementById(OPEN_ID);
     if (b) return b;
-    b = btn('🕵️ Spy Cmdr',
-      'position:fixed; right:12px; bottom:150px; z-index:2147483646; padding:10px 14px; background:#2c3e50; color:white; font:12px Arial; borderRadius:6px; border:1px solid #5a8fbf; cursor:pointer;',
+    b = btn('🕵️ Spy Commander',
+      'position:fixed; right:12px; bottom:180px; z-index:2147483646; padding:10px 14px; background:#2c3e50; color:white; font:12px Arial; borderRadius:6px; border:1px solid #5a8fbf; cursor:pointer;',
       () => {
         const p = ensurePanel();
         const show = p.style.display !== 'block';
@@ -123,6 +151,7 @@
         if (show) render();
       });
     b.id = OPEN_ID;
+    makeDraggable(b);
     document.body.appendChild(b);
     return b;
   }
