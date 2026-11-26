@@ -77,7 +77,7 @@ function makeDraggable(el){
         if(e.button!==0)return;const r=el.getBoundingClientRect();
         el.style.left=r.left+'px';el.style.top=r.top+'px';el.style.right='auto';
         d=true;p=e.pointerId;ox=e.clientX-r.left;oy=e.clientY-r.top;
-        try{el.setPointerCapture(p);}catch(_){}e.preventDefault();
+        try{el.setPointerCapture(p);}catch(_){}
     },true);
     document.addEventListener('pointermove',e=>{
         if(!d||e.pointerId!==p)return;const r=el.getBoundingClientRect();
@@ -87,7 +87,7 @@ function makeDraggable(el){
     },{capture:true,passive:false});
     document.addEventListener('pointerup',e=>{
         if(!d||e.pointerId!==p)return;d=false;p=0;
-        try{el.releasePointerCapture(p);}catch(_){}e.preventDefault();
+        try{el.releasePointerCapture(p);}catch(_){}
     },true);
 }
 function mount(){if(document.getElementById('tw2-unified-collector'))return;const btn=document.createElement('button');btn.id='tw2-unified-collector';btn.textContent='Data Collector';btn.style.cssText='position:fixed;bottom:240px;right:12px;z-index:2147483646;background:#34506c;color:white;padding:8px;border-radius:8px';makeDraggable(btn);panel=document.createElement('section');panel.style.cssText='display:none;position:fixed;inset:7%;overflow:auto;z-index:2147483647;background:#101923;color:white;padding:15px;border:2px solid #7ac';const h=document.createElement('h3');h.textContent='TW2 Data Collector v4';const note=document.createElement('p');note.textContent='Saves filtered game values locally. Readable summary below; no downloads required. Does not send game commands.';const close=document.createElement('button');close.textContent='Close';close.onclick=()=>panel.style.display='none';const refresh=document.createElement('button');refresh.textContent='Refresh summary';refresh.onclick=()=>{attach();render()};const pre=document.createElement('pre');pre.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px';panel.append(h,note,close,document.createTextNode(' '),refresh,pre);btn.onclick=()=>{attach();panel.style.display='block';render()};document.body.append(btn,panel);render()}

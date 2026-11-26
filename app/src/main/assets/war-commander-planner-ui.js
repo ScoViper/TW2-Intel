@@ -67,7 +67,6 @@
       el.style.left = r.left + 'px'; el.style.top = r.top + 'px'; el.style.right = 'auto';
       dragging = true; pid = e.pointerId; ox = e.clientX - r.left; oy = e.clientY - r.top;
       try { el.setPointerCapture(pid); } catch (_) {}
-      e.preventDefault();
     }, true);
     document.addEventListener('pointermove', e => {
       if (!dragging || e.pointerId !== pid) return;
@@ -81,7 +80,6 @@
       if (!dragging || e.pointerId !== pid) return;
       dragging = false; pid = 0;
       try { el.releasePointerCapture(pid); } catch (_) {}
-      e.preventDefault();
     }, true);
   }
 

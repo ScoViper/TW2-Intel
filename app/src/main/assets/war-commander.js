@@ -22,7 +22,6 @@ function makeDraggable(el){
         el.style.left=r.left+'px';el.style.top=r.top+'px';el.style.right='auto';
         dragging=true;pid=e.pointerId;ox=e.clientX-r.left;oy=e.clientY-r.top;
         try{el.setPointerCapture(pid);}catch(_){}
-        e.preventDefault();
     },true);
     document.addEventListener('pointermove',e=>{
         if(!dragging||e.pointerId!==pid)return;
@@ -36,7 +35,6 @@ function makeDraggable(el){
         if(!dragging||e.pointerId!==pid)return;
         dragging=false;pid=0;
         try{el.releasePointerCapture(pid);}catch(_){}
-        e.preventDefault();
     },true);
 }
 const owned=()=>{const ids=get('ownedVillages').ids||[],inv=get('inventory');return ids.map(id=>({...inv[id],id:String(id),name:inv[id]?.name||'Village '+id})).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}))};
